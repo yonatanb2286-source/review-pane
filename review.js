@@ -13,7 +13,7 @@
   const hhmm = (iso) => { try { return new Date(iso).toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
 
   const A = { S: null, P: null, port: null, order: [], pos: new Map(), cur: null, pid: null, units: null, chunks: null, chunk: -1,
-    mode: null, armed: null, times: {}, msg: null, filter: { st: 'need', kind: null }, hist: [], reports: [], repDone: new Set(), wideN: 2, settings: { hl: true, mark: true } };
+    mode: null, armed: null, times: {}, msg: null, filter: { st: 'need', kind: null }, hist: [], reports: [], repDone: new Set(), wideN: 2, reviews: {}, settings: { hl: true, mark: true, keys: true } };
   try { Object.assign(A.settings, JSON.parse(localStorage.getItem('review-pane-settings') || '{}')); } catch (e) { /* בלי הגדרות שמורות */ }
   window.__pane = A;   // לבדיקות
 
@@ -22,6 +22,7 @@
     A.started = false;          // עד שהטעינה מצליחה לא שומרים דבר (כדי שחבילה שנכשלה לא תחליף את הקודמת)
     A.port = port || (A.inWord ? new WordPortWord.WordPort() : WordPortFake.FakeDoc.fromPackage(pkg));
     A.times = (saved && saved.times) || {};
+    A.reviews = (saved && saved.reviews) || {};
     A.reports = A.inWord ? await allReports((saved && saved.reports) || []) : ((saved && saved.reports) || []);
     A.port.highlightHeadings = A.settings.hl;
     A.S = new C.Session(A.port, pkg, { log: (saved && saved.log) || {} });
@@ -34,7 +35,6 @@
     A.order = pkg.items.filter((it) => it.kind !== 'tech')
       .sort((a, b) => (pIx.get(a.pid) - pIx.get(b.pid)) || (posOf(a) - posOf(b)) || (a.id < b.id ? -1 : 1)).map((it) => it.id);
     A.order.forEach((id, i) => A.pos.set(id, i));
-    $('ver').textContent = 'גרסה ' + (window.PANE_VERSION || '');
     await track();
     const first = A.order.find((id) => NEED.has(st(id))) || A.order[0];
     if (first) go(first); else empty('אין פריטים בחבילה');
@@ -71,7 +71,7 @@
   const pkgKey = (pk) => 'log:' + pk.siman + ':' + pk.round + ':' + (pk.built || '');
   async function save() {
     if (!A.S || !A.started) return;
-    const pk = A.P.pkg, rec = { log: A.S.log, times: A.times };
+    const pk = A.P.pkg, rec = { log: A.S.log, times: A.times, reviews: A.reviews };
     const j = JSON.stringify(rec) + A.reports.length; if (j === A.savedJ) return;
     try { await DB.put(pkgKey(pk), rec); await DB.put('reports', A.reports); if (!A.savedPkg) { await DB.put('cur', pk); A.savedPkg = true; } A.savedJ = j; } catch (e) { A.saveErr = e.message; }
   }
@@ -188,7 +188,7 @@
   // ───────── מעבר לפריט
   function go(id, fromCursor) {
     const it = item(id); if (!it) return;
-    A.mode = null; A.msg = null; A.wideN = 2;
+    A.mode = null; A.msg = null; A.wideN = 2; if (id !== A.cur) A.showWhere = false;
     if (A.pid !== it.pid) {
       A.pid = it.pid;
       const b = buildUnits(A.P.paras.get(it.pid));
@@ -304,8 +304,9 @@
     const withItems = pk.paragraphs.filter((p) => p.items.length).length;
     $('sTitle').textContent = `סימן ${pk.siman} · סבב ${pk.round}`;
     $('sLeft').textContent = `נותרו ${left()} מתוך ${A.order.length}`;
-    $('sPos').textContent = `פסקה ${pi}/${pk.paragraphs.length}` + (A.chunks.length > 1 ? ` · קטע ${A.chunk + 1}/${A.chunks.length}` : '') + (A.reading ? ' · קריאה' : '');
-    $('sPos').title = `${withItems} פסקאות עם שינויים`;
+    $('sPos').textContent = `פ' ${pi}/${pk.paragraphs.length}` + (A.chunks.length > 1 ? ` · ק' ${A.chunk + 1}/${A.chunks.length}` : '') + (A.reading ? ' · קריאה' : '');
+    $('sPos').title = `פסקה ${pi} מתוך ${pk.paragraphs.length}` + (A.chunks.length > 1 ? `, קטע ${A.chunk + 1} מתוך ${A.chunks.length}` : '');
+    $('sPos').title += ` · ${withItems} פסקאות עם שינויים`;
   }
 
   // ───────── פרטי השינוי
@@ -332,7 +333,8 @@
   }
   function quoteHtml(rc) {
     if (!rc) return '';
-    let h = `<div><span class="rs rs-${rc.gray ? 'gray' : rc.status}">${rc.gray ? 'אומת בסבב קודם' : (REF[rc.status] || rc.status)}</span></div>`;
+    let h = `<div><button type="button" id="rsWhere" class="rs rs-${rc.gray ? 'gray' : rc.status}" title="איפה אומת">${rc.gray ? 'אומת בסבב קודם' : (REF[rc.status] || rc.status)} ${A.showWhere ? '▴' : '▾'}</button></div>`;
+    if (A.showWhere) h += whereHtml(rc);
     const q = rc.quote;
     if (q && q.text) {
       const keys = (q.key || []).map(C.norm);
@@ -340,6 +342,21 @@
       h += `<div class="quote"><div class="qsrc">${esc(q.source || '')} · <span dir="ltr">${esc(q.ref || '')}</span>${q.from_book ? ' · מהספר, לא מהמקור' : ''}</div><div class="qtxt">${txt}</div></div>`;
     } else h += `<div class="quote none">אין ציטוט${rc.no_quote_reason ? ': ' + esc(rc.no_quote_reason) : ''}</div>`;
     return h;
+  }
+  /* איפה אומת הציון: המקום שנרשם בבדיקה ("נמצא בספריא, <מקור>: ...") והציטוט, עם קישור לחיפוש בספריא */
+  function whereHtml(rc) {
+    const t = String(rc.text || '');
+    const m = t.match(/(?:נמצא|אומת|מצאתי)\s+(?:ב|ע"פ\s+)?(ספריא|Sefaria|היברובוקס|HebrewBooks|אוצריא|ההיסטוריה|היסטוריה)[,:]?\s*([^:\n]{3,120}?)(?::\s|\.\s|$)/);
+    const tq = t.match(/[:]\s*"([^"]{6,200})"/);
+    const src = m ? m[1] : null, place = m ? m[2].trim() : null;
+    let h = '<div class="where">';
+    if (place) h += `<div><b>מקום האימות:</b> ${esc(place)}${src ? ` <span class="hint">(${esc(src)})</span>` : ''}</div>`;
+    else h += '<div class="hint">המקום שבו אומת לא נרשם בבדיקה. הנוסח המלא של הבדיקה:</div>';
+    if (tq) h += `<div class="qtxt">"${esc(tq[1])}"</div>`;
+    if (!place) h += `<div class="note">${esc(t || 'אין טקסט בדיקה')}</div>`;
+    const qs = (tq && tq[1].replace(/\.\.\.|…/g, ' ').split(/\s+/).filter(Boolean).slice(0, 8).join(' ')) || place;
+    if (qs && (!src || /ספריא|Sefaria/.test(src))) h += `<div><a href="https://www.sefaria.org/search?q=${encodeURIComponent(qs)}&tab=text" target="_blank" rel="noopener">חיפוש בספריא ↗</a></div>`;
+    return h + '</div>';
   }
   function renderDet() {
     if (A.reading) { $('detIn').innerHTML = '<div class="note"><b>קריאה ברצף.</b> אין שינויים בקטע הזה.</div><div class="note hint">▼ או PageDown לקטע הבא, ▲ או PageUp לקודם. "הבא" עובר לשינוי הפתוח הבא.</div>'; moreHint(); return; }
@@ -349,12 +366,13 @@
     const qq = (it.flags || []).includes('??') || it.kind === 'query' || /\?\?/.test(it.new || '');
     if (A.mode === 'other') {
       const ss = A.S.state(A.cur) || {};
-      let cur, lab = 'הנוסח שלך (ייכתב במעקב בשמך במקום ההצעה):';
+      let cur, lab = 'הנוסח שלך (ייכתב במעקב בשמך במקום ההצעה):', caret = null;
       A.wide = null;
       if (it.op === 'none' && !ss.loc) cur = it.old;
       else if (it.op === 'none') {
         const lv = A.S.S.liveByKey.get(ss.loc.key).tokens, from = Math.max(0, ss.loc.from - A.wideN), to = Math.min(lv.length - 1, ss.loc.to + A.wideN);
         cur = lv.slice(from, to + 1).join(' '); A.wide = { key: ss.loc.key, from, to };
+        caret = lv.slice(from, ss.loc.to + 1).join(' ').length;
         lab = 'המקום עם המילים שסביבו. אפשר לתקן כאן, להוסיף ציון או ד"ה. רק מה שתשנה ייכתב במעקב בשמך:';
       } else if (it.cluster && ss.loc && ss.mask !== undefined) {
         // שדה רחב: ההצעה עם שתי מילים לפניה ואחריה, כדי שאפשר יהיה גם להזיז אותה
@@ -362,14 +380,20 @@
         const from = Math.max(0, ss.loc.from - A.wideN), to = Math.min(lv.length - 1, ss.loc.to + A.wideN);
         const mid = C.splitWords(C.outcomeText(c, A.P.items, ss.mask | (1 << c.items.indexOf(it.id))));
         cur = lv.slice(from, ss.loc.from).concat(mid, lv.slice(ss.loc.to + 1, to + 1)).join(' ');
+        // הסמן בשדה עומד מיד אחרי ההצעה עצמה, לא בסוף הציטוט (קיד 26.11)
+        caret = lv.slice(from, ss.loc.from).concat(mid).join(' ').length;
         A.wide = { key: ss.loc.key, from, to };
         lab = 'ההצעה עם המילים שסביבה. אפשר לשנות כל דבר כאן, גם להזיז את הפסיק. רק מה שתשנה ייכתב במעקב בשמך:';
       } else cur = it.cluster ? it.new.trim() : it.new;
       const wk = A.wide ? A.wide.key + ':' + A.wide.from + ':' + A.wide.to : null;
+      A.caret = caret;
       if (wk && wk !== A.wideSel && A.port.select) { A.wideSel = wk; A.selfMove = Date.now(); A.port.select(A.wide.key, A.wide.from, A.wide.to).catch(() => {}); }
       h += `<div class="oth"><label>${lab}</label><textarea id="othT" dir="rtl">${esc(cur)}</textarea>
         <label class="hint"><input type="checkbox" id="othMM" ${it.kind === 'ref' ? 'checked' : ''}> מה שבסוגריים (…) ייכתב בסגנון מ"מ</label>
         <div class="row"><button id="othOk" class="ok">כתוב</button><button id="othNo">ביטול</button>${A.wide ? `<button id="othWide" title="עוד מילים לפני ואחרי (מבטל מה שהקלדת בשדה)">הרחב את השדה</button>` : ''}</div></div>`;
+    } else if (A.mode === 'review') {
+      h += `<div class="rnote"><label class="hint">הערת סקירה על השינוי המוצע (נשמרת ונכנסת לקובץ ההחלטות, לא משנה את ההחלטה):</label><textarea id="revT" dir="rtl">${esc(A.reviews[A.cur] || '')}</textarea>
+        <div class="row"><button id="revOk">שמור הערה</button><button id="revNo">ביטול</button>${A.reviews[A.cur] ? '<button id="revDel">מחק הערה</button>' : ''}</div></div>`;
     } else if (A.mode === 'note') {
       h += `<div class="rnote"><label class="hint">${it.op === 'none' ? 'מה החלטת (נכנס לקובץ ההחלטות):' : 'סיבת הדחייה (לא חובה):'}</label><textarea id="noteT" dir="rtl">${esc((A.S.log[A.cur] || {}).why || '')}</textarea>
         <div class="row"><button id="noteOk">${it.op === 'none' ? 'ראיתי, עם הערה' : 'דחה עם הערה'}</button><button id="noteNo">ביטול</button></div></div>`;
@@ -387,32 +411,42 @@
       const lg = A.S.log[A.cur];
       if (lg && lg.state === 'other' && lg.text) h += `<div class="note">הנוסח שלך: <b>${esc(lg.text)}</b></div>`;
       if (lg && lg.why) h += `<div class="note hint">הערתך: ${esc(lg.why)}</div>`;
+      if (A.reviews[A.cur]) h += `<div class="note rev">הערת סקירה: ${esc(A.reviews[A.cur])}</div>`;
     }
     box.innerHTML = h; box.scrollTop = 0;
-    const t = $('othT') || $('noteT'); if (t) { t.focus(); t.setSelectionRange(t.value.length, t.value.length); }
+    const t = $('othT') || $('noteT') || $('revT');
+    if (t) { const c = t.id === 'othT' && A.caret != null ? Math.min(A.caret, t.value.length) : t.value.length; t.focus(); t.setSelectionRange(c, c); }
     if ($('othWide')) $('othWide').onclick = () => { A.wideN = Math.min(30, A.wideN + 5); renderDet(); };
     if ($('othOk')) { $('othOk').onclick = () => doOther($('othT').value); $('othNo').onclick = () => { A.mode = null; renderDet(); renderBtns(); }; }
+    if ($('revOk')) {
+      $('revOk').onclick = () => { const v = $('revT').value.trim(); if (v) A.reviews[A.cur] = v; else delete A.reviews[A.cur]; A.mode = null; save(); renderDet(); };
+      $('revNo').onclick = () => { A.mode = null; renderDet(); };
+      if ($('revDel')) $('revDel').onclick = () => { delete A.reviews[A.cur]; A.mode = null; save(); renderDet(); };
+    }
+    if ($('rsWhere')) $('rsWhere').onclick = () => { A.showWhere = !A.showWhere; renderDet(); };
     if ($('noteOk')) { $('noteOk').onclick = () => (it.op === 'none' ? doSeen($('noteT').value) : doReject($('noteT').value)); $('noteNo').onclick = () => { A.mode = null; renderDet(); }; }
     moreHint();
   }
   function moreHint() { const b = $('detIn'); $('det').classList.toggle('more', b.scrollHeight - b.scrollTop - b.clientHeight > 4); }
 
   // ───────── כפתורים
+  const kb = (k) => (A.settings.keys ? `<small class="kb">${k}</small>` : '');
   function renderBtns() {
-    if (A.reading) { $('row1').innerHTML = '<button class="ok" disabled>אישור</button><button class="no" disabled>דחייה</button><button class="ot" disabled>אחר</button>'; $('bNote').disabled = true; return; }
+    if (A.reading) { $('row1').innerHTML = '<button class="ok" disabled>אישור</button><button class="no" disabled>דחייה</button><button class="ot" disabled>אחר</button>'; $('bNote').disabled = true; $('bRev').disabled = true; return; }
     const s = st(A.cur), it = item(A.cur), r = $('row1');
     const lg = A.S.log[A.cur] || {};
     const isRef = it.kind === 'query' || it.kind === 'ref' || !!(it.ref_check && it.ref_check.text);
-    if (it.op === 'none' && (s === 'info' || s === 'open')) r.innerHTML = `<button class="seen" id="bSeen">${isRef ? 'המקור תקין' : 'ראיתי'}</button><button class="ot" id="bOt"${(A.S.state(A.cur) || {}).loc && A.trackOn ? '' : ' disabled'}>אחר</button>`;
+    if (it.op === 'none' && (s === 'info' || s === 'open')) r.innerHTML = `<button class="seen" id="bSeen">${isRef ? 'המקור תקין' : 'ראיתי'}${kb('Enter')}</button><button class="ot" id="bOt"${(A.S.state(A.cur) || {}).loc && A.trackOn ? '' : ' disabled'}>אחר${kb('F2 / א')}</button>`;
     else if (['accepted', 'rejected', 'other', 'seen', 'na'].includes(s)) {
       const tm = A.times[A.cur] || lg.time;
       r.innerHTML = `<div class="done ${s}">${s === 'seen' && lg.verdict ? 'המקור תקין' : STATE[s]}${tm ? ' · ' + hhmm(tm) : ''}</div><button class="reo" id="bReo">${['accepted', 'other'].includes(s) && it.cluster ? 'בטל' : 'פתח מחדש'}</button>`;
     } else {
       const canOk = s === 'open';
-      r.innerHTML = `<button class="ok" id="bOk"${canOk && A.trackOn ? '' : ' disabled'}>אישור</button><button class="no" id="bNo">דחייה</button><button class="ot" id="bOt"${(s === 'open' || s === 'changed') && A.trackOn ? '' : ' disabled'}>אחר</button>`;
+      r.innerHTML = `<button class="ok" id="bOk"${canOk && A.trackOn ? '' : ' disabled'}>אישור${kb('Enter')}</button><button class="no" id="bNo">דחייה${kb('Delete')}</button><button class="ot" id="bOt"${(s === 'open' || s === 'changed') && A.trackOn ? '' : ' disabled'}>אחר${kb('F2 / א')}</button>`;
     }
     $('bNote').disabled = !(s === 'open' || s === 'changed' || s === 'rejected' || (it.op === 'none' && ['info', 'seen', 'open'].includes(s)));
-    $('bNote').textContent = it.op === 'none' ? 'הערה' : 'הערה לדחייה';
+    $('bNote').innerHTML = (it.op === 'none' ? 'הערה' : 'הסבר לדחייה') + kb('F3 / ה');
+    $('bRev').disabled = false; $('bRev').classList.toggle('has', !!A.reviews[A.cur]);
     if ($('bOk')) $('bOk').onclick = doApprove;
     if ($('bNo')) $('bNo').onclick = () => doReject('');
     if ($('bOt')) $('bOt').onclick = openOther;
@@ -421,7 +455,7 @@
   }
 
   // ───────── פעולות
-  async function busy(fn) { if (A.busy) return; A.busy = true; try { await fn(); } catch (e) { A.msg = 'שגיאה: ' + e.message; renderDet(); } finally { A.busy = false; A.selfMove = Date.now(); } }
+  async function busy(fn) { if (A.busy) return; A.busy = true; try { await fn(); } catch (e) { A.msg = 'שגיאה: ' + e.message; renderDet(); } finally { A.busy = false; A.selfMove = Date.now(); if (A.inWord) save(); } }
   function hist(id, act, r) { A.hist.push({ t: new Date().toISOString(), id, act, ok: !r || !!r.ok, why: r && !r.ok ? r.why : undefined, edit: r && r.edit ? r.edit.kind : undefined }); if (A.hist.length > 30) A.hist.shift(); }
   const doApprove = () => busy(async () => {
     const id = A.cur, r = await A.S.approve(id); hist(id, 'אישור', r);
@@ -487,7 +521,10 @@
   $('detIn').addEventListener('scroll', moreHint);
   $('bPrev').onclick = () => step(-1);
   $('bNext').onclick = () => step(1);
-  $('bNote').onclick = () => { A.mode = 'note'; renderDet(); };
+  const openNote = () => { if ($('bNote').disabled) return; A.mode = 'note'; renderDet(); };
+  $('bNote').onclick = openNote;
+  $('bRev').onclick = () => { if (!A.cur || A.reading) return; A.mode = 'review'; renderDet(); };
+  $('bRep').onclick = () => screen('report');
   $('bList').onclick = () => screen('list');
   $('bCur').onclick = () => toCursor();
   $('bPgUp').onclick = () => page(-1);
@@ -507,6 +544,7 @@
     else if (k === 'PageUp') { e.preventDefault(); page(-1); }
     else if (k === 'Delete') { e.preventDefault(); if ($('bNo')) doReject(''); }
     else if (k === 'F2' || k === 'א') { e.preventDefault(); if ($('bOt') && !$('bOt').disabled) openOther(); }
+    else if (k === 'F3' || k === 'ה') { e.preventDefault(); openNote(); }
     else if (k === 'ArrowLeft' || k === 'ArrowDown') { e.preventDefault(); step(1); }
     else if (k === 'ArrowRight' || k === 'ArrowUp') { e.preventDefault(); step(-1); }
   });
@@ -525,12 +563,10 @@
       const tech = pk.items.filter((it) => it.kind === 'tech');
       const techHere = tech.filter((it) => it.pid === A.pid);
       h += `<h2>עוד ${back}</h2>
-        <div class="box"><b>דיווח על בעיה או בקשה</b><div class="hint">נרשם יחד עם המקום שבו אתה עומד ועם הפעולות האחרונות של החלונית.</div>
-          <textarea id="repT" dir="rtl" style="width:100%;height:60px" placeholder="מה קרה, או מה היית רוצה"></textarea>
-          <div class="row"><label class="hint" style="cursor:pointer;text-decoration:underline"><input type="file" id="repImg" accept="image/*" multiple hidden>צירוף תמונה</label> <span class="hint">(או הדבקה בתיבה עם Ctrl+V)</span> <span id="repImgN" class="hint">${A.repImgs && A.repImgs.length ? A.repImgs.length + ' תמונות מצורפות' : ''}</span></div>
-          <div class="row"><button id="repOk">שמור דיווח</button><button id="repExp" ${newReps().length ? '' : 'disabled'}>ייצוא דיווחים חדשים (${newReps().length})</button></div><div id="repMsg" class="hint"></div></div>
+        <div class="box"><button class="big" id="toRep">דיווח על בעיה או בקשה${newReps().length ? ` (${newReps().length} שלא יוצאו)` : ''}</button></div>
         <div class="box"><b>הגדרות</b>
-          <label class="hint" style="display:block"><input type="checkbox" id="setHl" ${A.settings.hl ? 'checked' : ''}> הזרחה צהובה לכותרת צד ול-(??) שנכתבים</label></div>
+          <label class="hint" style="display:block"><input type="checkbox" id="setHl" ${A.settings.hl ? 'checked' : ''}> הזרחה צהובה לכותרת צד ול-(??) שנכתבים</label>
+          <label class="hint" style="display:block"><input type="checkbox" id="setKeys" ${A.settings.keys ? 'checked' : ''}> להציג על הכפתורים את קיצורי המקשים</label></div>
         ${A.port && A.port.diag ? `<div class="box"><b>דוח אבחון</b> <span class="hint">(להעתקה לשיחה אם משהו לא עבד)</span><textarea readonly style="width:100%;height:90px" dir="rtl">${esc(A.port.diag.join('\n'))}</textarea></div>` : ''}
         <div class="box"><b>אישור מרוכז בפסקה הנוכחית</b><div class="hint">כל שינוי נכתב בנפרד במעקב. לחיצה שנייה מאשרת.</div>
         <button class="big${A.armed === 'p' ? ' arm' : ''}" id="bulkP" ${np ? '' : 'disabled'}>${A.armed === 'p' ? 'לחץ שוב לאישור: ' : ''}אשר את כל הפיסוק שנותר בפסקה (${np})</button>
@@ -540,6 +576,14 @@
         ${(techHere.length ? techHere : tech).map((it) => `<div class="note">• ${esc(it.note)}</div>`).join('') || '<div class="hint">אין</div>'}</div>
         <div class="box"><button class="big" id="toSum">סיכום וייצוא החלטות</button><button class="big" id="toList2">רשימת כל הפריטים</button><button class="big" id="toLoad">טען סימן אחר</button></div>
         <div class="hint">חלונית הסקירה · גרסה ${esc(window.PANE_VERSION || '')} · ${A.port instanceof WordPortFake.FakeDoc ? 'מצב הדגמה (מסמך דמה, שום דבר לא נכתב ב-Word)' : 'מחובר ל-Word'}</div>`;
+    } else if (name === 'report') {
+      h += `<h2>דיווח ${back}</h2>
+        <div class="box"><b>דיווח על בעיה או בקשה</b><div class="hint">נרשם יחד עם המקום שבו אתה עומד ועם הפעולות האחרונות של החלונית.</div>
+          <textarea id="repT" dir="rtl"  placeholder="מה קרה, או מה היית רוצה"></textarea>
+          <div class="row"><label class="hint" style="cursor:pointer;text-decoration:underline"><input type="file" id="repImg" accept="image/*" multiple hidden>צירוף תמונה</label> <span class="hint">(או הדבקה בתיבה עם Ctrl+V)</span> <span id="repImgN" class="hint">${A.repImgs && A.repImgs.length ? A.repImgs.length + ' תמונות מצורפות' : ''}</span></div>
+          <div class="row"><button id="repOk">שמור דיווח</button><button id="repExp" ${newReps().length ? '' : 'disabled'}>ייצוא דיווחים חדשים (${newReps().length})</button></div><div id="repMsg" class="hint"></div></div>
+`;
+      if (arg) h += `<div class="hint">${esc(arg)}</div>`;
     } else if (name === 'list') {
       const f = A.filter;
       const stOk = (s, it) => f.st === 'all' || (f.st === 'need' && NEED.has(s)) || (f.st === 'qq' && ((it.flags || []).includes('??') || it.kind === 'query') && NEED.has(s)) || s === f.st;
@@ -567,18 +611,21 @@
     sc.innerHTML = h; sc.scrollTop = 0;
     const on = (id, fn) => { const el = $(id); if (el) el.onclick = fn; };
     on('scBack', closeScreen);
+    on('toRep', () => screen('report'));
     on('toSum', () => screen('sum')); on('toList2', () => screen('list')); on('toLoad', () => screen('load'));
     const arm = (key, punctOnly) => async () => {
       if (A.armed !== key) { A.armed = key; return screen('more'); }
       A.armed = null; const r = await bulk(punctOnly); A.pid = null; screen('more', `נכתבו ${r.ok}${r.bad ? `, ${r.bad} לא נכתבו (ראו ברשימה)` : ''}.`);
     };
+    { const el = $('repT'); if (el) { try { el.value = localStorage.getItem('review-pane-repDraft') || ''; } catch (e) { /* */ } el.oninput = () => { try { localStorage.setItem('review-pane-repDraft', el.value); } catch (e) { /* */ } }; } }
     on('repOk', () => {
       const t = $('repT').value.trim(); if (!t) return;
+      try { localStorage.removeItem('review-pane-repDraft'); } catch (e) { /* */ }
       const it = A.cur && item(A.cur);
       A.reports.push({ time: new Date().toISOString(), note: t, version: window.PANE_VERSION, siman: pk.siman, round: pk.round, item: A.cur || null, kind: it ? it.kind : null, op: it ? it.op : null,
         state: A.cur ? st(A.cur) : null, pid: A.pid, recent: A.hist.slice(-6), diag: A.port.diag ? A.port.diag.slice(-12) : [], images: (A.repImgs || []).slice() });
       A.repImgs = [];
-      save(); screen('more', 'הדיווח נשמר (' + A.reports.length + ').');
+      save(); screen('report', 'הדיווח נשמר (' + A.reports.length + ').');
     });
     const addImgs = async (files) => {
       A.repImgs = A.repImgs || [];
@@ -592,10 +639,10 @@
       download(`דיווחים על התוסף - ${new Date().toISOString().replace('T', ' ').slice(0, 16).replace(':', '-')}.json`, JSON.stringify({ reports: L }, null, 1));
       L.forEach((r) => A.repDone.add(repKey(r)));
       try { await DB.put('reportsExported', [...A.repDone]); } catch (e) { /* */ }
-      screen('more', 'יוצאו ' + L.length + ' דיווחים. בייצוא הבא ייצאו רק דיווחים חדשים.');
+      screen('report', 'יוצאו ' + L.length + ' דיווחים. בייצוא הבא ייצאו רק דיווחים חדשים.');
     });
     const setT = (id, k) => { const el = $(id); if (el) el.onchange = () => { A.settings[k] = el.checked; try { localStorage.setItem('review-pane-settings', JSON.stringify(A.settings)); } catch (e) { /* */ } if (A.port) A.port.highlightHeadings = A.settings.hl; if (k === 'mark' && !el.checked && A.port.mark) A.port.mark(null).catch(() => {}); }; };
-    setT('setHl', 'hl'); setT('setMark', 'mark');
+    setT('setHl', 'hl'); setT('setMark', 'mark'); setT('setKeys', 'keys');
     on('bulkP', arm('p', true)); on('bulkA', arm('a', false));
     sc.querySelectorAll('[data-st]').forEach((b) => { b.onclick = () => { A.filter.st = b.dataset.st; screen('list'); }; });
     sc.querySelectorAll('[data-kind]').forEach((b) => { b.onclick = () => { A.filter.kind = b.dataset.kind || null; screen('list'); }; });
@@ -625,7 +672,7 @@
   function exportDecisions() {
     const pk = A.P.pkg;
     return { format: 1, siman: pk.siman, round: pk.round, exported: new Date().toISOString(), pane_version: window.PANE_VERSION,
-      items: pk.items.map((it) => { const s = st(it.id), lg = A.S.log[it.id] || {}; return { id: it.id, kind: it.kind, state: s === 'info' ? 'open' : s, time: A.times[it.id] || lg.time || null, why: lg.why || '', verdict: lg.verdict || null, text: s === 'other' ? (lg.text || null) : null }; }) };
+      items: pk.items.map((it) => { const s = st(it.id), lg = A.S.log[it.id] || {}; return { id: it.id, kind: it.kind, state: s === 'info' ? 'open' : s, time: A.times[it.id] || lg.time || null, why: lg.why || '', verdict: lg.verdict || null, text: s === 'other' ? (lg.text || null) : null, review: A.reviews[it.id] || null }; }) };
   }
   function listText(it) {
     if (it.cluster) { const c = A.P.clusters.get(it.cluster); return c.orig + ' ← ' + C.outcomeText(c, A.P.items, 1 << c.items.indexOf(it.id)); }
@@ -639,7 +686,6 @@
   window.addEventListener('DOMContentLoaded', () => {});
   async function boot(inWord) {
     A.inWord = !!inWord;
-    $('ver').textContent = 'גרסה ' + (window.PANE_VERSION || '');
     if (A.inWord) {
       try {
         const pk = await DB.get('cur');

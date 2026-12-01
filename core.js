@@ -171,7 +171,7 @@
   }
 
   /* outcomes: מערכי תיבות אפשריים. מחזיר {pos, len, mask} או null. pos/len בתוך seq. */
-  function locate(seq, ctxB, ctxA, outcomes, expectedFrac, ord) {
+  function locate(seq, ctxB, ctxA, outcomes, expectedFrac, ord, anchor) {
     const nz = [];                     // אינדקסים בעלי ערך מנורמל
     seq.forEach((x, i) => { if (x.n) nz.push(i); });
     const nzVals = nz.map((i) => seq[i].n);
@@ -223,6 +223,11 @@
     let top = [best, ...rivals];
     top = top.filter((a) => !top.some((b) => inside(a, b)));
     if (top.length === 1) return top[0];
+    // האשכול הצמוד שלפניו כבר אותר: המקום שמתחיל מיד אחריו הוא המקום (למשל הוספה שאושרה וחזרה על מילה מהמקום – קיד 29.11)
+    if (anchor !== undefined && anchor !== null) {
+      const at = top.filter((c) => c.startSeq === anchor && c.sa >= 1);
+      if (at.length === 1) return at[0];
+    }
     let b0 = top[0]; rivals = top.slice(1);
     const fullCtx = cb.length + ca.length >= 5 && b0.strict === cb.length + ca.length && b0.exact && rivals.every((c) => c.strict < b0.strict);
     if (rivals.length && !fullCtx && !(b0.strict >= 2 && rivals.every((c) => c.strict <= b0.strict - 2))) {
@@ -297,7 +302,9 @@
         for (const c of (P.clustersOf.get(p.pid) || [])) {
           // נוסח "אחר" שנרשם ביומן הוא אפשרות נוספת במקום (אחרת תוצאה קצרה יותר, למשל המקור, עלולה להיתפס כקידומת שלו)
           const extra = c.items.map((iid) => this.log[iid]).filter((l) => l && l.state === 'other' && l.span).map((l) => splitWords(l.span));
-          let loc = locate(seq, c.ctx_before, c.ctx_after, c.outcomes.concat(extra), c.from / ntok, ordOf(c));
+          const prev = (P.clustersOf.get(p.pid) || []).find((x) => x.to === c.from - 1);
+          const pl = prev && clLoc.get(prev.cid), anchor = pl ? pl.endSeq : null;
+          let loc = locate(seq, c.ctx_before, c.ctx_after, c.outcomes.concat(extra), c.from / ntok, ordOf(c), anchor);
           if (!loc) loc = locateBetween(seq, c.ctx_before, c.ctx_after, c.outcomes[0].length + 6);   // נוסח אחר במקום (של יונתן)
           clLoc.set(c.cid, loc);
           if (!loc) { c.items.forEach((iid) => st.set(iid, { state: 'notfound', why: 'המקום לא נמצא בוודאות' })); continue; }

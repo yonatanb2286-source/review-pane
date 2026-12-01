@@ -242,6 +242,17 @@ async function test(name, fn) {
     return `${stat.runs} הרצות, ${stat.edits} עריכות של יונתן, ${stat.writes} כתיבות, 0 במקום שגוי. ${lostTxt}`;
   });
 
+  // ───── הוספה שאושרה וחוזרת על מילה מהמקום שאחריה: הפריט הצמוד הבא עדיין נמצא (קיד 29.11, i0469 -> i0470)
+  if (!ONLY_FUZZ && process.env.KID_PKG) await test('קיד סבב 8: אשכול צמוד אחרי הוספה שחוזרת על המילה הבאה (i0469 -> i0470)', async () => {
+    const pkg = JSON.parse(fs.readFileSync(process.env.KID_PKG, 'utf8'));
+    const { S } = fresh(pkg); await S.refresh();
+    for (const id of ['i0464', 'i0465', 'i0466', 'i0467', 'i0468', 'i0469']) assert.ok((await S.approve(id)).ok, id);
+    assert.strictEqual(S.state('i0470').state, 'open', JSON.stringify(S.state('i0470')));
+    assert.ok((await S.approve('i0470')).ok);
+    assert.ok((await S.approve('i0471')).ok);
+    return 'נמצא ונכתב';
+  });
+
   const bad = results.filter((r) => r[0] === '✗').length;
   console.log(`\n${results.length - bad} מתוך ${results.length} בדיקות עברו` + (bad ? `, ${bad} נכשלו` : ''));
   process.exit(bad ? 1 : 0);
