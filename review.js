@@ -242,7 +242,7 @@
   function paintStates() {
     for (const el of $('text').querySelectorAll('.it[data-id]')) {
       const id = el.dataset.id;
-      el.className = el.className.replace(/\s*(st-\S+|cur)/g, '') + ' st-' + st(id) + (id === A.cur ? ' cur' : '');
+      el.className = el.className.replace(/\s*(st-\S+|cur|has-rev)/g, '') + ' st-' + st(id) + (id === A.cur ? ' cur' : '') + (A.reviews[id] ? ' has-rev' : '');
     }
   }
   async function selectInWord(id) {
@@ -333,7 +333,7 @@
   }
   function quoteHtml(rc) {
     if (!rc) return '';
-    let h = `<div><button type="button" id="rsWhere" class="rs rs-${rc.gray ? 'gray' : rc.status}" title="איפה אומת">${rc.gray ? 'אומת בסבב קודם' : (REF[rc.status] || rc.status)} ${A.showWhere ? '▴' : '▾'}</button></div>`;
+    let h = `<div>${rc.gray ? `<button type="button" id="rsWhere" class="rs rs-gray" title="מה זה אומר">אומת בסבב קודם של הסימן ${A.showWhere ? '▴' : '▾'}</button>` : `<span class="rs rs-${rc.status}">${REF[rc.status] || rc.status}</span>`}</div>`;
     if (A.showWhere) h += whereHtml(rc);
     const q = rc.quote;
     if (q && q.text) {
@@ -344,19 +344,11 @@
     return h;
   }
   /* איפה אומת הציון: המקום שנרשם בבדיקה ("נמצא בספריא, <מקור>: ...") והציטוט, עם קישור לחיפוש בספריא */
+  /* "אומת בסבב קודם" = הציון נבדק בסבב קודם של הסימן הזה (סומן אז באפור), ולכן לא נבדק שוב בסבב הזה.
+     המקור עצמו כבר כתוב בהערה למעלה, ולכן כאן לא חוזרים עליו (קיח 6.12) */
   function whereHtml(rc) {
-    const t = String(rc.text || '');
-    const m = t.match(/(?:נמצא|אומת|מצאתי)\s+(?:ב|ע"פ\s+)?(ספריא|Sefaria|היברובוקס|HebrewBooks|אוצריא|ההיסטוריה|היסטוריה)[,:]?\s*([^:\n]{3,120}?)(?::\s|\.\s|$)/);
-    const tq = t.match(/[:]\s*"([^"]{6,200})"/);
-    const src = m ? m[1] : null, place = m ? m[2].trim() : null;
-    let h = '<div class="where">';
-    if (place) h += `<div><b>מקום האימות:</b> ${esc(place)}${src ? ` <span class="hint">(${esc(src)})</span>` : ''}</div>`;
-    else h += '<div class="hint">המקום שבו אומת לא נרשם בבדיקה. הנוסח המלא של הבדיקה:</div>';
-    if (tq) h += `<div class="qtxt">"${esc(tq[1])}"</div>`;
-    if (!place) h += `<div class="note">${esc(t || 'אין טקסט בדיקה')}</div>`;
-    const qs = (tq && tq[1].replace(/\.\.\.|…/g, ' ').split(/\s+/).filter(Boolean).slice(0, 8).join(' ')) || place;
-    if (qs && (!src || /ספריא|Sefaria/.test(src))) h += `<div><a href="https://www.sefaria.org/search?q=${encodeURIComponent(qs)}&tab=text" target="_blank" rel="noopener">חיפוש בספריא ↗</a></div>`;
-    return h + '</div>';
+    if (!rc.gray) return '';
+    return `<div class="where">הציון הזה נבדק מול המקור <b>בסבב קודם של סימן ${esc(A.P.pkg.siman)}</b>, ואושר שם. לכן בסבב הזה לא נבדק שוב, ומה שכתוב למעלה הוא ממצא הבדיקה מהסבב ההוא. זה לא אימות ממקום אחר בספר.</div>`;
   }
   function renderDet() {
     if (A.reading) { $('detIn').innerHTML = '<div class="note"><b>קריאה ברצף.</b> אין שינויים בקטע הזה.</div><div class="note hint">▼ או PageDown לקטע הבא, ▲ או PageUp לקודם. "הבא" עובר לשינוי הפתוח הבא.</div>'; moreHint(); return; }
@@ -419,9 +411,9 @@
     if ($('othWide')) $('othWide').onclick = () => { A.wideN = Math.min(30, A.wideN + 5); renderDet(); };
     if ($('othOk')) { $('othOk').onclick = () => doOther($('othT').value); $('othNo').onclick = () => { A.mode = null; renderDet(); renderBtns(); }; }
     if ($('revOk')) {
-      $('revOk').onclick = () => { const v = $('revT').value.trim(); if (v) A.reviews[A.cur] = v; else delete A.reviews[A.cur]; A.mode = null; save(); renderDet(); };
+      $('revOk').onclick = () => { const v = $('revT').value.trim(); if (v) A.reviews[A.cur] = v; else delete A.reviews[A.cur]; A.mode = null; save(); renderAll(); };
       $('revNo').onclick = () => { A.mode = null; renderDet(); };
-      if ($('revDel')) $('revDel').onclick = () => { delete A.reviews[A.cur]; A.mode = null; save(); renderDet(); };
+      if ($('revDel')) $('revDel').onclick = () => { delete A.reviews[A.cur]; A.mode = null; save(); renderAll(); };
     }
     if ($('rsWhere')) $('rsWhere').onclick = () => { A.showWhere = !A.showWhere; renderDet(); };
     if ($('noteOk')) { $('noteOk').onclick = () => (it.op === 'none' ? doSeen($('noteT').value) : doReject($('noteT').value)); $('noteNo').onclick = () => { A.mode = null; renderDet(); }; }
