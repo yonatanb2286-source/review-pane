@@ -469,14 +469,24 @@
       } catch (e) { return this._fail(e.message); }
     }
     async getCursorParagraph() {
+      if (this._curBusy) return null;
+      this._curBusy = true;
       return Word.run(async (ctx) => {
         const p = ctx.document.getSelection().paragraphs.getFirst(); p.load('uniqueLocalId'); await ctx.sync();
         return this.keys.includes(p.uniqueLocalId) ? p.uniqueLocalId : null;
-      }).catch(() => null);
+      }).catch(() => null).finally(() => { this._curBusy = false; });
     }
+    /* מטפל אחד בלבד לכל החלונית (קודם נרשם מטפל נוסף בכל טעינת סימן, וכל לחיצה ב-Word הפעילה כמה קריאות במקביל – קריסת Word 16.12).
+       ממתינים שהעכבר והמקלדת ינוחו, ולא קוראים ל-Word כשקריאה קודמת עדיין רצה. */
     onCursorMoved(cb) {
+      WordPort._cursorCb = cb;
+      if (WordPort._cursorOn) return;
+      WordPort._cursorOn = true;
       let t = null;
-      Office.context.document.addHandlerAsync(Office.EventType.DocumentSelectionChanged, () => { clearTimeout(t); t = setTimeout(cb, 250); });
+      Office.context.document.addHandlerAsync(Office.EventType.DocumentSelectionChanged, () => {
+        clearTimeout(t);
+        t = setTimeout(() => { if (WordPort._cursorCb) WordPort._cursorCb(); }, 700);
+      });
     }
   }
 

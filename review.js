@@ -40,6 +40,7 @@
     if (first) go(first); else empty('אין פריטים בחבילה');
     window.addEventListener('resize', () => { if (A.pid) { const c = A.cur; A.pid = null; go(c); } });
     A.started = true;
+    if (A.inWord) checkCrash();
     if (A.inWord) { clearInterval(A.saveT); A.saveT = setInterval(save, 2000); save(); }
   }
   /* הדיווחים משותפים לכל החבילות: נאספים מכל מה שנשמר אי פעם (גם מגרסה 0.5 ששמרה אותם לפי חבילה) */
@@ -61,6 +62,22 @@
     out.sort((a, b) => (a.time < b.time ? -1 : 1));
     return out;
   }
+  function checkCrash() {
+    try {
+      const was = localStorage.getItem('review-pane-open') === '1';
+      const L = JSON.parse(localStorage.getItem('review-pane-crumbs') || '[]');
+      if (was && L.length) {
+        A.reports.push({ time: new Date().toISOString(), note: '[דיווח אוטומטי] Word או החלונית נסגרו בפעם הקודמת בלי סגירה רגילה (ייתכן קריסה). הפעולות האחרונות לפני כן מופיעות ב-diag.', version: window.PANE_VERSION,
+          siman: A.P.pkg.siman, round: A.P.pkg.round, item: null, auto: true, recent: [], diag: L.slice() });
+        A.msg = 'נראה ש-Word נסגר בפעם הקודמת באופן לא רגיל. נרשם דיווח אוטומטי (ייצוא ב"דיווח").';
+        save(); renderDet();
+      }
+      localStorage.setItem('review-pane-crumbs', JSON.stringify(['פתיחה']));
+      localStorage.setItem('review-pane-open', '1');
+    } catch (e) { /* */ }
+  }
+  window.addEventListener('pagehide', () => { try { localStorage.setItem('review-pane-open', '0'); } catch (e) { /* */ } });
+  window.addEventListener('beforeunload', () => { try { localStorage.setItem('review-pane-open', '0'); } catch (e) { /* */ } });
   // ───────── שמירה ב-IndexedDB (החבילה + היומן), כדי שבפתיחה הבאה של Word העבודה תימשך
   const DB = {
     open() { return new Promise((ok, no) => { try { const r = indexedDB.open('review-pane', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } }); },
@@ -253,6 +270,7 @@
   }
   // תזוזת סמן ב-Word על ידי יונתן (לא כזו שהחלונית גרמה)
   async function onCursor() {
+    crumb('לחיצה ב-Word');
     // מגיבים רק כשיונתן עבר לפסקה אחרת ב-Word. כתיבה או בחירה של החלונית, או הקלדה באותה פסקה, לא מקפיצות את החלונית.
     if (A.busy || (A.selfMove && Date.now() - A.selfMove < 1500)) return;
     const key = await A.port.getCursorParagraph(); if (!key || key === A.lastCur) return;
@@ -447,7 +465,13 @@
   }
 
   // ───────── פעולות
-  async function busy(fn) { if (A.busy) return; A.busy = true; try { await fn(); } catch (e) { A.msg = 'שגיאה: ' + e.message; renderDet(); } finally { A.busy = false; A.selfMove = Date.now(); if (A.inWord) save(); } }
+  async function busy(fn) { if (A.busy) return; A.busy = true; crumb('פעולה ' + (A.cur || '')); try { await fn(); } catch (e) { A.msg = 'שגיאה: ' + e.message; renderDet(); } finally { A.busy = false; A.selfMove = Date.now(); if (A.inWord) save(); } }
+  /* יומן תקלות: כל פעולה נרשמת מיד ב-localStorage. אם Word נסגר בלי סגירה רגילה של החלונית,
+     בפתיחה הבאה נוצר דיווח אוטומטי עם הפעולות האחרונות (16.12) */
+  function crumb(what) {
+    try { const L = JSON.parse(localStorage.getItem('review-pane-crumbs') || '[]'); L.push(new Date().toISOString().slice(11, 19) + ' ' + what); while (L.length > 25) L.shift(); localStorage.setItem('review-pane-crumbs', JSON.stringify(L)); localStorage.setItem('review-pane-open', '1'); } catch (e) { /* */ }
+  }
+  A.crumb = crumb;
   function hist(id, act, r) { A.hist.push({ t: new Date().toISOString(), id, act, ok: !r || !!r.ok, why: r && !r.ok ? r.why : undefined, edit: r && r.edit ? r.edit.kind : undefined }); if (A.hist.length > 30) A.hist.shift(); }
   const doApprove = () => busy(async () => {
     const id = A.cur, r = await A.S.approve(id); hist(id, 'אישור', r);

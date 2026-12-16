@@ -1,1 +1,1 @@
-window.PANE_VERSION = "0.5.8";
+window.PANE_VERSION = "0.5.9";
